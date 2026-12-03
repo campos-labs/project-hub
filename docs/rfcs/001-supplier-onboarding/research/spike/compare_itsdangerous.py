@@ -21,7 +21,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 ROOT = Path(__file__).resolve().parent
-RESEARCH_DATA_DIR = ROOT.parent / "research" / "data"
+RESEARCH_DATA_DIR = ROOT.parent / "data"
 DATABASE_PATH = RESEARCH_DATA_DIR / "invitations.db"
 TTL_SECONDS = 72 * 60 * 60
 
