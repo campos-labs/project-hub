@@ -1,123 +1,231 @@
-# Design Architecture: LiteWallet
+# LiteWallet — DESIGN
 
 ## 🎯 Objetivo (Problema de Negócio)
 
-A gestão financeira pessoal manual demanda tempo e gera atrito, resultando frequentemente no abandono do controle financeiro. O **LiteWallet** automatiza a captura, extração e categorização de despesas a partir de entradas não estruturadas (áudios e fotos de cupons/NFs). O sistema oferece ao usuário uma forma passiva, rápida e acessível de registrar gastos diários, centralizando e estruturando tudo em um repositório relacional consultável via REST API.
+O LiteWallet tem como objetivo facilitar o registro e a organização de despesas pessoais por meio da interpretação automatizada de comprovantes em imagem e informações fornecidas por áudio.
 
----
+A aplicação utilizará agentes de IA para interpretar as mídias e extrair informações estruturadas. A aplicação validará os dados e registrará despesas quando as regras de negócio permitirem. Concluir o processamento de uma mídia não implica criar uma despesa.
+
+A solução será multiusuário, com isolamento de dados por tenant, garantindo que cada usuário tenha acesso exclusivamente às suas próprias informações.
 
 ## 📌 Premissas e Decisões
 
-1. **Orquestração Nativa via LangGraph:** A orquestração de todo o pipeline de ingestão, OCR, transcrição e extração de dados é feita de forma assíncrona utilizando o **LangGraph** integrado à aplicação Python.
-2. **Suporte Multi-tenant Nativo:** Isolamento estrito de dados no banco PostgreSQL via `user_id` em todas as tabelas e consultas.
-3. **Entrada Multimodal Nativa com Gemini:** Uso do modelo Gemini para OCR em cupons/NFs e transcrição/interpretação de áudios em uma única chamada com saída estruturada via `with_structured_output` e schemas Pydantic.
-4. **FastAPI como REST API & Host de Execução:** O FastAPI atua como camada de serviços REST para as aplicações clientes e dispara a execução do grafo do LangGraph em segundo plano.
-5. **Armazenamento de Arquivos:** Mídias temporárias são armazenadas no sistema de arquivos local ou Object Storage (MinIO/S3) para processamento pelos nós do grafo.
-
----
+- A aplicação será disponibilizada por meio de uma API HTTP.
+- A arquitetura será orientada a workflows, utilizando LangChain e o objeto `create_agent` para criação e execução dos agentes.
+- FastAPI será responsável pela interface HTTP, autenticação, autorização e gerenciamento das solicitações.
+- O processamento será assíncrono, utilizando Celery e RabbitMQ. `POST /media/{media_id}/complete` será o único ponto de entrada para iniciar o processamento na v1.0.
+- Cada usuário possuirá seu próprio tenant.
+- O banco PostgreSQL será compartilhado, com isolamento lógico por `tenant_id` e PostgreSQL Row-Level Security (RLS).
+- O armazenamento de mídias será realizado por meio de um serviço de Object Storage centralizado.
+- Os objetos armazenados terão isolamento lógico por tenant.
+- O fornecedor e a tecnologia de integração com o Object Storage serão definidos posteriormente.
+- O envio de mídias ocorrerá diretamente do cliente para o Object Storage, por meio de URLs temporárias de autorização emitidas pela API, conforme os recursos oferecidos pelo provider escolhido.
+- O provider de LLM será configurável e independente das regras de negócio.
+- A integração com modelos de linguagem será realizada por meio das abstrações disponibilizadas pelo LangChain.
+- Pydantic será utilizado para validação e estruturação dos dados.
 
 ## ⚙️ Escopo da Solução
 
-* **In:**
-* Upload de imagens (JPG/PNG/PDF) contendo cupons fiscais e NFs.
-* Upload de notas de voz/áudios (MP3/WAV/OGG) com descrições faladas de gastos.
+A solução contemplará:
 
-* **Core:**
-* Recebimento da mídia via FastAPI e acionamento assíncrono do **LangGraph**.
-* Extração estruturada de dados com **Gemini** (valor, data, estabelecimento, itens e categoria).
-* Tratamento de falhas, retentativas e validação sintática dentro dos nós do LangGraph.
-* Persistência das transações categorizadas e normalizadas no PostgreSQL.
+- Cadastro e autenticação de usuários.
+- Criação e gerenciamento do tenant individual de cada usuário.
+- Solicitação de autorização para upload de imagens e áudios.
+- Armazenamento centralizado das mídias.
+- Processamento assíncrono por workflows.
+- Extração de informações de comprovantes.
+- Interpretação de informações fornecidas por áudio.
+- Validação e categorização das despesas.
+- Persistência dos registros financeiros.
+- Consulta de despesas e relatórios.
+- Consulta do estado de execução dos workflows.
 
-* **Out:**
-* REST API consumível por clientes (Mobile/Web), fornecendo extratos, resumos por categoria e status de processamento das mídias.
+Fora do escopo inicial:
 
-* **Fora do Escopo:**
-* Open Finance / Integração direta com instituições bancárias na v1.0.
-* Interface gráfica (UI) inclusa neste repositório backend.
-
----
+- Compartilhamento de dados entre usuários.
+- Integração com Open Finance.
+- Aplicação frontend.
+- Gestão de múltiplos usuários dentro de um mesmo tenant.
+- Início de processamento por uma rota separada (`POST /workflows`).
 
 ## 👥 Usuários e Papéis
 
-* **Usuário Final (`User`):** Registra despesas enviando áudio/foto e consulta relatórios e status do processamento via API.
-* **Motor de IA & Orquestração (`LangGraph + Gemini`):** Grafo encarregado de ler a mídia, aplicar OCR/transcrição, validar a estrutura de dados via Pydantic e persistir o resultado no banco.
-* **API Server (`FastAPI`):** Gerencia autenticação, controle de permissões e disponibiliza os endpoints HTTP.
+### Usuário autenticado
 
----
+- Possui um tenant individual.
+- Pode enviar imagens e áudios.
+- Pode consultar suas mídias e despesas.
+- Pode acompanhar o processamento de suas solicitações.
+- Não pode acessar dados pertencentes a outros tenants.
+
+### Sistema
+
+- Autentica e autoriza as operações.
+- Gerencia as solicitações de armazenamento de mídias.
+- Orquestra o processamento assíncrono.
+- Executa os agentes de IA.
+- Aplica as regras de isolamento dos dados.
+- Registra e disponibiliza os resultados do processamento.
 
 ## 🧩 Modelo de Domínio e Dados
 
-### Infraestrutura
+Entidades principais:
 
-* **PostgreSQL:** Banco de dados relacional OLTP para armazenamento seguro de usuários, categorias, transações e estado de execuções do LangGraph.
-* **Local Storage / S3:** Armazenamento temporário de arquivos de mídia enviada.
+- `User`: representa o usuário da aplicação.
+- `Tenant`: representa o espaço individual de dados do usuário.
+- `Category`: representa as categorias de despesas.
+- `MediaAsset`: representa uma mídia armazenada.
+- `WorkflowExecution`: representa e acompanha o processamento de uma mídia confirmada, mesmo quando a execução não cria uma despesa.
+- `Expense`: representa uma despesa identificada e registrada.
 
-### Entidades Principais
+As entidades pertencentes ao contexto de um usuário deverão possuir `tenant_id`.
 
-* `User`: `id`, `email`, `password_hash`, `created_at`.
-* `Category`: `id`, `name`, `type` (EXPENSE/INCOME), `user_id`.
-* `Transaction`: `id`, `user_id`, `category_id`, `amount`, `description`, `transaction_date`, `source_type` (VOICE/IMAGE/MANUAL), `status` (PENDING, PROCESSED, FAILED), `raw_metadata` (JSONB).
+O PostgreSQL utilizará RLS para restringir o acesso aos registros conforme o tenant autenticado. As políticas deverão ser aplicadas também às operações de escrita.
 
----
+O Object Storage utilizará uma estrutura lógica de identificação dos objetos por tenant, sem exigir uma infraestrutura ou instância exclusiva para cada usuário.
 
-## 🔄 Fluxo do Grafo de Execução (LangGraph)
+## 🔌 Serviços de Aplicação e Integrações
 
-O fluxo de processamento de mídias é modelado como um grafo de estados no **LangGraph**:
+### FastAPI
 
-```Text
-[Start] ──> Node: IngestMedia (Upload & Validação)
-               │
-               ▼
-        Node: ExtractWithGemini (OCR / Transcrição + Structured Output)
-               │
-               ▼
-        Node: ValidateAndCategorize (Validação Pydantic + Mapeamento de Categoria)
-               │
-          ┌────┴──────────────┐
-     (Sucesso)            (Falha/Retry)
-          │                   │
-          ▼                   ▼
-Node: SaveTransaction   Node: HandleError (Marca PENDING/FAILED)
-          │                   │
-          └──────────┬────────┘
-                     ▼
-                  [End]
+- Interface HTTP da aplicação.
+- Autenticação e autorização.
+- Gerenciamento das solicitações de armazenamento de mídias.
+- Emissão de autorizações temporárias de upload, conforme os recursos do provider.
+- Confirmação do upload pelo cliente e verificação da mídia no contexto do tenant autorizado.
+- Registro da execução e da intenção de enviá-la à fila na mesma transação.
+- Consulta de despesas e execuções de workflows.
 
-```
+### LangChain
 
----
+- Criação e execução de agentes por meio de `create_agent`.
+- Interpretação de imagens de comprovantes.
+- Interpretação de áudios.
+- Extração estruturada de informações.
+- Apoio à categorização. Pydantic valida a saída estruturada; a aplicação aplica as regras de negócio e decide se deve registrar uma despesa.
 
-## 📡 Contratos de API (FastAPI)
+### LLM Provider
 
-### REST API Endpoints
+- Provider configurável por ambiente.
+- Modelo selecionado por configuração.
+- Integração desacoplada das regras de negócio.
+- Credenciais gerenciadas por variáveis de ambiente ou gerenciador de segredos.
 
-* `POST /api/v1/auth/register` - Cadastro de novos usuários.
-* `POST /api/v1/auth/login` - Autenticação JWT.
-* `POST /api/v1/ingest/upload` - Recebimento de áudio ou imagem. Registra a entrada com status `PENDING` e dispara o LangGraph em segundo plano (`BackgroundTasks` ou worker assíncrono).
-* `GET /api/v1/transactions` - Extrato de lançamentos filtrados por período e categoria.
-* `GET /api/v1/transactions/{id}/status` - Consulta do status de processamento de um lançamento específico.
-* `GET /api/v1/reports/summary` - Resumo financeiro consolidado.
+### Celery + RabbitMQ
 
----
+- Execução assíncrona dos workflows.
+- Distribuição de tarefas entre workers.
+- Processamento independente do ciclo de requisição HTTP.
+- Retentativas de processamento e tratamento de falhas.
+- Processamento de mensagens reentregues sem duplicar despesas.
+
+### PostgreSQL
+
+- Persistência dos dados.
+- Isolamento multi-tenant com `tenant_id` e RLS.
+- Registro transacional do `WorkflowExecution` e da intenção de publicação, para permitir novo envio ao RabbitMQ em caso de falha.
+
+### Object Storage
+
+- Armazenamento de imagens e áudios.
+- Serviço centralizado de armazenamento de mídias.
+- Isolamento lógico dos objetos por tenant.
+- Integração desacoplada do fornecedor escolhido.
+
+## 📡 Contratos de API e Workers
+
+Contratos iniciais da v1.0:
+
+| Método | Endpoint | Responsabilidade |
+| --- | --- | --- |
+| POST | `/auth/register` | Cadastro |
+| POST | `/auth/login` | Autenticação |
+| POST | `/media/upload-url` | Solicitar autorização de upload |
+| POST | `/media/{media_id}/complete` | Confirmar upload e aceitar o processamento assíncrono |
+| GET | `/media/{media_id}` | Consultar mídia |
+| GET | `/workflows/{workflow_id}` | Consultar execução |
+| GET | `/expenses` | Consultar despesas |
+| GET | `/expenses/{expense_id}` | Consultar despesa |
+| GET | `/reports/summary` | Consultar resumo financeiro |
+
+O fluxo de upload deverá seguir estas etapas:
+
+1. Cliente solicita autorização de upload à API.
+2. API autentica o usuário e identifica seu tenant.
+3. API cria o registro de mídia e solicita ao Object Storage uma autorização temporária de upload.
+4. API entrega a autorização ao cliente.
+5. Cliente envia o arquivo diretamente ao Object Storage.
+6. Cliente confirma a conclusão do upload com `POST /media/{media_id}/complete`.
+7. API verifica se a mídia pertence ao tenant autorizado e valida a existência e a integridade básica do objeto. Uma mídia inválida não gera execução.
+8. Após a verificação, a API registra o `WorkflowExecution` e a intenção de publicá-lo no RabbitMQ na mesma transação do PostgreSQL. A resposta inicial é `202 Accepted`, com o `workflow_id` e a rota `GET /workflows/{workflow_id}` para acompanhar o estado.
+9. O sistema publica a execução no RabbitMQ. Se o envio falhar, a intenção persistida permite tentar novamente sem uma nova solicitação do cliente.
+10. Um worker Celery executa o processamento usando o agente LangChain. O agente interpreta a mídia e retorna informações estruturadas.
+11. A aplicação valida a saída e aplica as regras de negócio. Persiste a despesa quando cabível e registra o resultado da execução, inclusive quando nenhuma despesa é criada.
+
+Chamadas repetidas a `/complete` para a mesma mídia do mesmo tenant retornam o mesmo `workflow_id` sem criar outra execução. Uma reentrega da mensagem não deve duplicar despesas. Workers devem respeitar o contexto do tenant durante todo o processamento.
 
 ## 🛡️ Segurança e Restrições
 
-* **Autenticação:** JWT Bearer token em todas as rotas protegidas.
-* **Isolamento Multi-tenant:** Filtro obrigatório por `user_id` em todas as consultas SQL e contextos do LangGraph.
-* **Sanitização de Payload:** Schemas Pydantic validando rigorosamente os outputs gerados pelo LLM antes da gravação no banco.
-* **Limites de Mídia:** Redimensionamento de imagens e limite de 10MB para áudio / 15MB para imagem.
-
----
+- Autenticação baseada em JWT.
+- Isolamento de dados por `tenant_id`.
+- PostgreSQL RLS como camada adicional de proteção.
+- Contexto do tenant definido de maneira segura em cada transação.
+- Autorizações temporárias de upload com validade limitada e permissões específicas, conforme os recursos do provider.
+- Validação de formato, tamanho e conteúdo dos arquivos.
+- Objetos privados, sem acesso público.
+- Identificadores de objetos não deverão permitir acesso cruzado entre tenants.
+- Credenciais de providers de armazenamento e modelos de IA armazenadas em variáveis de ambiente ou gerenciador de segredos.
+- Proteção contra processamento duplicado e solicitações repetidas.
+- Registro de eventos relevantes para auditoria.
+- Consideração dos requisitos aplicáveis da LGPD.
 
 ## 🧪 Observabilidade, Testes e DoD
 
-* **Testes:**
-* **Unitários e de Integração:** Pytest para os endpoints do FastAPI e nós individuais do LangGraph.
-* **Golden Files Dataset:** Suíte de testes com conjunto fixo de imagens e áudios de amostra (*golden dataset*) para auditar a precisão do OCR e da extração do Gemini no LangGraph.
+### Testes
 
-* **Definition of Done (DoD):**
-* Documentação OpenAPI/Swagger atualizada.
-* Grafo LangGraph executando o fluxo completo de ponta a ponta (*Start* $\rightarrow$ *Gemini* $\rightarrow$ *PostgreSQL*).
-* Suíte de testes automatizados rodando com sucesso no CI.
+- Cadastro e autenticação.
+- Isolamento entre tenants.
+- Políticas RLS para leitura, inserção, atualização e exclusão.
+- Emissão e expiração de autorizações temporárias de upload.
+- Upload e confirmação de mídias válidas; mídias inválidas ou de outro tenant não criam execução.
+- Confirmações repetidas ou concorrentes para a mesma mídia retornam a mesma execução.
+- Integração com o Object Storage escolhido.
+- Execução e falhas dos workflows, incluindo processamento concluído sem criação de despesa.
+- Recuperação do envio quando o RabbitMQ estiver indisponível após o registro da execução.
+- Execução dos agentes LangChain.
+- Integração com diferentes providers de LLM.
+- Processamento de imagens e áudios.
+- Persistência e consulta de despesas.
+- Idempotência: reentrega de mensagem não duplica a despesa.
 
----
+### Observabilidade
+
+- Logs estruturados.
+- Identificação de requisições e execuções.
+- Rastreamento das etapas dos workflows.
+- Métricas de processamento e falhas.
+- Monitoramento de filas, workers, publicações pendentes e falhas no envio.
+- Acompanhamento de consumo e erros dos providers de LLM.
+- Monitoramento das operações de armazenamento de mídias.
+
+### Definition of Done
+
+- APIs documentadas.
+- Workflows executáveis de forma assíncrona.
+- Agentes implementados com LangChain e `create_agent`.
+- Provider de LLM configurável.
+- Object Storage integrado.
+- Isolamento multi-tenant validado.
+- Upload direto para Object Storage funcional, com `/complete` como único disparo do processamento e consulta da execução pela API.
+- Testes automatizados aprovados.
+- Documentação técnica atualizada.
+- Configuração reproduzível por Docker Compose.
+
+## 📎 Referências (opcional)
+
+- FastAPI
+- LangChain
+- Celery
+- RabbitMQ
+- PostgreSQL Row-Level Security
+- Pydantic
