@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PyJWT 2.10.1 standalone invitation spike runner."""
+"""ItsDangerous 2.2.0 standalone invitation spike runner."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from typing import Callable, Literal
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 ROOT = Path(__file__).resolve().parent
-RESEARCH_DATA_DIR = ROOT.parent / "research" / "data"
+RESEARCH_DATA_DIR = ROOT.parent / "data"
 DATABASE_PATH = RESEARCH_DATA_DIR / "invitations.db"
 TTL_SECONDS = 72 * 60 * 60
 
@@ -756,53 +756,45 @@ def run_experiment(strategy: str, signer, script: Path, environment: dict) -> di
 
 
 
-import jwt
 from importlib.metadata import version
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous.timed import TimestampSigner
 
-STRATEGY = "pyjwt"
-ALGORITHM = "HS256"
-_PYJWT_CLOCK_LOCK = threading.RLock()
+STRATEGY = "itsdangerous"
 
 
-class PyJWTSigner:
-    def __init__(self, secret: str, clock: Clock):
-        self.secret = secret
+class ControlledTimestampSigner(TimestampSigner):
+    def __init__(self, *args, clock: Clock, **kwargs):
+        super().__init__(*args, **kwargs)
         self.clock = clock
 
+    def get_timestamp(self) -> int:
+        return self.clock.now()
+
+
+class ItsDangerousSigner:
+    def __init__(self, secret: str, clock: Clock):
+        self.clock = clock
+        self.serializer = URLSafeTimedSerializer(
+            secret_key=secret,
+            salt="supplier-onboarding-invitation-v1",
+            signer=ControlledTimestampSigner,
+            signer_kwargs={"digest_method": hashlib.sha256, "clock": clock},
+        )
+
     def issue(self, claims: InviteClaims) -> str:
-        return jwt.encode(claims.model_dump(), self.secret, algorithm=ALGORITHM)
+        return self.serializer.dumps(claims.model_dump())
 
     def issue_raw(self, payload: dict) -> str:
-        return jwt.encode(payload, self.secret, algorithm=ALGORITHM)
+        return self.serializer.dumps(payload)
 
     def verify(self, token: str) -> InviteClaims:
-        clock = self.clock
-
-        class ControlledDateTime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                current = datetime.fromtimestamp(clock.now(), timezone.utc)
-                return current if tz is None else current.astimezone(tz)
-
-        with _PYJWT_CLOCK_LOCK:
-            original_datetime = jwt.api_jwt.datetime
-            try:
-                jwt.api_jwt.datetime = ControlledDateTime
-                payload = jwt.decode(
-                    token,
-                    self.secret,
-                    algorithms=[ALGORITHM],
-                    options={
-                        "require": ["jti", "request_id", "purpose", "iat", "exp"],
-                    },
-                )
-            except jwt.ExpiredSignatureError as error:
-                raise RejectedToken("expired") from error
-            except jwt.InvalidTokenError as error:
-                raise RejectedToken("invalid_signature_or_claim") from error
-            finally:
-                jwt.api_jwt.datetime = original_datetime
-
+        try:
+            payload = self.serializer.loads(token, max_age=TTL_SECONDS)
+        except SignatureExpired as error:
+            raise RejectedToken("expired") from error
+        except BadSignature as error:
+            raise RejectedToken("invalid_signature") from error
         try:
             return InviteClaims.model_validate(payload)
         except ValidationError:
@@ -814,7 +806,7 @@ def main() -> int:
     if not secret:
         raise SystemExit("Set SPIKE_INVITATION_SECRET to a local test secret before running.")
     clock = Clock(0)
-    signer = PyJWTSigner(secret, clock)
+    signer = ItsDangerousSigner(secret, clock)
     if len(sys.argv) == 2 and sys.argv[1] == "--child-check":
         payload = json.load(sys.stdin)
         clock.set(int(payload["now"]))
@@ -822,11 +814,11 @@ def main() -> int:
     environment = {
         "python": sys.version.split()[0],
         "pydantic": version("pydantic"),
-        "pyjwt": version("pyjwt"),
+        "itsdangerous": version("itsdangerous"),
         "sqlite": __import__("sqlite3").sqlite_version,
         "platform": sys.platform,
     }
-    run = run_experiment(STRATEGY, lambda key, active_clock: PyJWTSigner(key, active_clock), Path(__file__).resolve(), environment)
+    run = run_experiment(STRATEGY, lambda key, active_clock: ItsDangerousSigner(key, active_clock), Path(__file__).resolve(), environment)
     return 0 if run["summary"]["all_passed"] else 1
 
 
