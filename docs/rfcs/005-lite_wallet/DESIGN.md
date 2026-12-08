@@ -16,11 +16,11 @@ A solução será multiusuário, com isolamento de dados por tenant, garantindo 
 - O processamento será assíncrono, utilizando Celery e RabbitMQ. `POST /media/{media_id}/complete` será o único ponto de entrada para iniciar o processamento na v1.0.
 - Cada usuário possuirá seu próprio tenant.
 - O banco PostgreSQL será compartilhado, com isolamento lógico por `tenant_id` e PostgreSQL Row-Level Security (RLS).
+- O ambiente de hospedagem será escolhido durante a implementação, conforme as necessidades operacionais do LiteWallet. As opções incluem execução local, infraestrutura própria ou um provedor de nuvem.
 - O armazenamento de mídias será realizado por meio de um serviço de Object Storage centralizado.
 - Os objetos armazenados terão isolamento lógico por tenant.
-- O fornecedor e a tecnologia de integração com o Object Storage serão definidos posteriormente.
-- O envio de mídias ocorrerá diretamente do cliente para o Object Storage, por meio de URLs temporárias de autorização emitidas pela API, conforme os recursos oferecidos pelo provider escolhido.
-- O provider de LLM será configurável e independente das regras de negócio.
+- A escolha de hospedagem será avaliada separadamente da escolha do fornecedor de Object Storage e da escolha do provedor e do modelo de LLM. Essas escolhas ficam para a implementação.
+- O envio de mídias ocorrerá diretamente do cliente para o Object Storage, por meio de URLs temporárias de autorização emitidas pela API.
 - A integração com modelos de linguagem será realizada por meio das abstrações disponibilizadas pelo LangChain.
 - Pydantic será utilizado para validação e estruturação dos dados.
 
@@ -104,11 +104,11 @@ O Object Storage utilizará uma estrutura lógica de identificação dos objetos
 - Extração estruturada de informações.
 - Apoio à categorização. Pydantic valida a saída estruturada; a aplicação aplica as regras de negócio e decide se deve registrar uma despesa.
 
-### LLM Provider
+### Provedor de LLM
 
-- Provider configurável por ambiente.
-- Modelo selecionado por configuração.
-- Integração desacoplada das regras de negócio.
+- Provedor e modelo configuráveis por ambiente.
+- A opção escolhida deverá aceitar imagens e áudios e produzir saída estruturada conforme o contrato validado pelo Pydantic.
+- Os detalhes do provedor ficam na integração com o LLM. As regras de negócio permanecem na aplicação.
 - Credenciais gerenciadas por variáveis de ambiente ou gerenciador de segredos.
 
 ### Celery + RabbitMQ
@@ -129,8 +129,8 @@ O Object Storage utilizará uma estrutura lógica de identificação dos objetos
 
 - Armazenamento de imagens e áudios.
 - Serviço centralizado de armazenamento de mídias.
-- Isolamento lógico dos objetos por tenant.
-- Integração desacoplada do fornecedor escolhido.
+- Objetos privados, com isolamento lógico por tenant e suporte a URLs temporárias com permissão de upload limitada ao objeto autorizado.
+- Serviço configurável por ambiente, com os detalhes do fornecedor concentrados na integração de armazenamento.
 
 ## 📡 Contratos de API e Workers
 
@@ -219,10 +219,15 @@ Chamadas repetidas a `/complete` para a mesma mídia do mesmo tenant retornam o 
 - Upload direto para Object Storage funcional, com `/complete` como único disparo do processamento e consulta da execução pela API.
 - Testes automatizados aprovados.
 - Documentação técnica atualizada.
-- Configuração reproduzível por Docker Compose.
+- Ambiente de desenvolvimento e testes reproduzível com Docker Compose.
+
+## Desdobramentos
+
+- Escolher a hospedagem, o fornecedor de Object Storage e o provedor e modelo de LLM. Validar o fluxo de imagem e áudio no ambiente escolhido. A [ADR #135](https://github.com/campos-labs/project-hub/issues/135) já prevê a seleção de armazenamento e modelo e exige que os desdobramentos sejam vinculados a issues de implementação ou validação. O vínculo com uma issue de acompanhamento ainda está pendente.
 
 ## 📎 Referências (opcional)
 
+- As [POCs de áudio](https://github.com/campos-labs/project-hub/pull/76) e [cupom](https://github.com/campos-labs/project-hub/pull/82) usaram Gemini para demonstrar a extração estruturada nas amostras avaliadas. A escolha do provedor e do modelo para o LiteWallet permanece aberta.
 - FastAPI
 - LangChain
 - Celery
